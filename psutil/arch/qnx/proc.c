@@ -31,13 +31,18 @@ psutil_proc_basic_info(PyObject *self, PyObject *args) {
 
     fd = open(fn, O_RDONLY);
     if (fd == NOFD) {
-        psutil_oserror_ad("open");
+        // ENOENT: the process has exited, so /proc/<pid> is gone.
+        if (errno == ENOENT)
+            psutil_oserror_nsp("open");
+        else
+            psutil_oserror_ad("open");
         return NULL;
     }
 
     errno = devctl(fd, DCMD_PROC_INFO, &p_info, sizeof p_info, 0);
     if (errno != EOK) {
         psutil_oserror_ad("devctl -> DMCD_PROC_INFO");
+        close(fd);
         return NULL;
     }
 
@@ -45,6 +50,7 @@ psutil_proc_basic_info(PyObject *self, PyObject *args) {
     errno = devctl(fd, DCMD_PROC_TIDSTATUS, &t_info, sizeof t_info, 0);
     if (errno != EOK) {
         psutil_oserror_ad("devctl -> DMCD_PROC_STATUS");
+        close(fd);
         return NULL;
     }
 
@@ -83,7 +89,11 @@ psutil_proc_threads(PyObject *self, PyObject *args) {
 
     fd = open(fn, O_RDONLY);
     if (fd == NOFD) {
-        psutil_oserror_ad("open");
+        // ENOENT: the process has exited, so /proc/<pid> is gone.
+        if (errno == ENOENT)
+            psutil_oserror_nsp("open");
+        else
+            psutil_oserror_ad("open");
         return NULL;
     }
 

@@ -277,13 +277,21 @@ def wrap_exceptions(fun):
         try:
             return fun(self, *args, **kwargs)
         except ProcessLookupError as err:
-            if cext.proc_is_zombie(pid):
+            # The QNX C module has no proc_is_zombie().
+            is_zombie = getattr(cext, "proc_is_zombie", None)
+            if is_zombie is not None and is_zombie(pid):
                 raise ZombieProcess(pid, name, ppid) from err
             raise NoSuchProcess(pid, name) from err
         except PermissionError as err:
             raise AccessDenied(pid, name) from err
         except cext.ZombieProcessError as err:
             raise ZombieProcess(pid, name, ppid) from err
+        except FileNotFoundError as err:
+            # /proc/<pid> goes away when the process exits between
+            # pids() and the read (process_iter() hits this).
+            if not os.path.exists(f"{self._procfs_path}/{pid}"):
+                raise NoSuchProcess(pid, name) from err
+            raise
 
     return wrapper
 
@@ -361,7 +369,7 @@ class Process:
 
     @wrap_exceptions
     def ppid(self):
-        self._ppid = self._proc_basic_info()[procbasicinfo_map['parent']]
+        self._ppid = self._proc_basic_info()[procbasicinfo_map['parent_pid']]
         return self._ppid
 
     @wrap_exceptions
@@ -417,8 +425,9 @@ class Process:
     def cpu_times(self):
         rawtuple = self._proc_basic_info()
         return ntp.pcputimes(
-            rawtuple[procbasicinfo_map['utime'] / CLOCK_TICKS],
-            rawtuple[procbasicinfo_map['stime'] / CLOCK_TICKS],
+            # utime and stime are nanoseconds (debug_process_t).
+            rawtuple[procbasicinfo_map['utime']] / 1e9,
+            rawtuple[procbasicinfo_map['stime']] / 1e9,
             # children user / system times are not retrievable (set to 0)
             0.0,
             0.0,
@@ -426,7 +435,8 @@ class Process:
 
     @wrap_exceptions
     def create_time(self, monotonic=False):
-        return self._proc_basic_info()[procbasicinfo_map['start_time']]
+        # start_time is nanoseconds since the epoch; psutil returns seconds.
+        return self._proc_basic_info()[procbasicinfo_map['start_time']] / 1e9
 
     @wrap_exceptions
     def num_ctx_switches(self):
